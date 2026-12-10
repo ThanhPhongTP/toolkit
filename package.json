@@ -15,6 +15,7 @@
     "cron-parser": "^5.10.1",
     "cronstrue": "^3.27.0",
     "diff": "^9.0.0",
+    "jose": "^6.3.1",
     "js-yaml": "^5.4.2",
     "lucide-react": "^1.47.0",
     "md5": "^2.3.0",

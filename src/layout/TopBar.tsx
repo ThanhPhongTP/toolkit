@@ -1,4 +1,5 @@
 import { Search } from 'lucide-react'
+import { AuthButton } from './AuthButton'
 import { ThemeToggle } from './ThemeToggle'
 
 interface TopBarProps {
@@ -23,6 +24,7 @@ export function TopBar({ onOpenCommandPalette }: TopBarProps) {
 
       <div className="flex items-center gap-2">
         <ThemeToggle />
+        <AuthButton />
       </div>
     </header>
   )
