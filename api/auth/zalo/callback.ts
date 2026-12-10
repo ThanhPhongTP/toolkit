@@ -22,9 +22,10 @@ interface ZaloMeResponse {
 
 export async function GET(request: Request): Promise<Response> {
   const clearTemp = [serializeCookie('zalo_verifier', '', 0), serializeCookie('zalo_state', '', 0)]
-  const fail = (reason: string) => {
-    console.error('[zalo-login]', reason)
-    return redirect('/?login=failed', clearTemp)
+  const fail = (reason: string, detail = '') => {
+    console.error('[zalo-login]', reason, detail)
+    const q = new URLSearchParams({ login: 'failed', reason })
+    return redirect(`/?${q}`, clearTemp)
   }
 
   const params = new URL(request.url).searchParams
@@ -32,13 +33,13 @@ export async function GET(request: Request): Promise<Response> {
   const state = params.get('state')
   const verifier = getCookie(request, 'zalo_verifier')
 
-  if (!code) return fail('missing code')
-  if (!state || state !== getCookie(request, 'zalo_state')) return fail('state mismatch')
-  if (!verifier) return fail('missing code_verifier')
+  if (!code) return fail('missing_code', params.get('error') ?? '')
+  if (!state || state !== getCookie(request, 'zalo_state')) return fail('state_mismatch')
+  if (!verifier) return fail('missing_verifier')
 
   const appId = process.env.ZALO_APP_ID
   const appSecret = process.env.ZALO_APP_SECRET
-  if (!appId || !appSecret) return fail('missing ZALO_APP_ID / ZALO_APP_SECRET')
+  if (!appId || !appSecret) return fail('missing_env')
 
   // 1. Đổi authorization code lấy access token
   const tokenRes = await fetch('https://oauth.zaloapp.com/v4/access_token', {
@@ -56,7 +57,7 @@ export async function GET(request: Request): Promise<Response> {
   })
   const token = (await tokenRes.json()) as ZaloTokenResponse
   if (!token.access_token) {
-    return fail(`token error ${token.error} ${token.error_name ?? ''} ${token.error_description ?? ''}`)
+    return fail(`token_${token.error ?? tokenRes.status}`, `${token.error_name ?? ''} ${token.error_description ?? ''}`)
   }
 
   // 2. Lấy thông tin người dùng
@@ -65,14 +66,19 @@ export async function GET(request: Request): Promise<Response> {
   })
   const me = (await meRes.json()) as ZaloMeResponse
   if (!me.id || (me.error && me.error !== 0)) {
-    return fail(`profile error ${me.error} ${me.message ?? ''}`)
+    return fail(`profile_${me.error ?? meRes.status}`, me.message ?? '')
   }
 
   // 3. Tạo session và quay về trang chủ
-  const sessionCookie = await createSessionCookie({
-    id: me.id,
-    name: me.name ?? 'Zalo user',
-    avatar: me.picture?.data?.url,
-  })
+  let sessionCookie: string
+  try {
+    sessionCookie = await createSessionCookie({
+      id: me.id,
+      name: me.name ?? 'Zalo user',
+      avatar: me.picture?.data?.url,
+    })
+  } catch (err) {
+    return fail('session_secret', String(err))
+  }
   return redirect('/', [...clearTemp, sessionCookie])
 }
