@@ -25,6 +25,7 @@ export async function GET(request: Request): Promise<Response> {
   const fail = (reason: string, detail = '') => {
     console.error('[zalo-login]', reason, detail)
     const q = new URLSearchParams({ login: 'failed', reason })
+    if (detail.trim()) q.set('detail', detail.trim().slice(0, 200))
     return redirect(`/?${q}`, clearTemp)
   }
 
