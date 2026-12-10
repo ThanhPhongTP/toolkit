@@ -1,9 +1,21 @@
-import { SignJWT, jwtVerify } from 'jose'
+import { createHash } from 'node:crypto'
+import { EncryptJWT, jwtDecrypt } from 'jose'
 
-export interface SessionUser {
-  id: string
-  name: string
+/**
+ * Zalo chặn trả thông tin cá nhân (tên, avatar) cho request từ IP ngoài Việt Nam,
+ * mà Vercel Functions không có region ở Việt Nam. Vì vậy session chỉ chắc chắn có
+ * Zalo access token; tên/avatar được trình duyệt người dùng tự lấy từ graph.zalo.me.
+ * Session được mã hoá (JWE) vì có chứa access token.
+ */
+export interface Session {
+  /** Zalo user id nếu server lấy được, ngược lại để trống */
+  id?: string
+  name?: string
   avatar?: string
+  /** Zalo access token (sống ~1 giờ) */
+  accessToken?: string
+  /** Thời điểm hết hạn của accessToken (epoch giây) */
+  accessTokenExp?: number
 }
 
 const SESSION_COOKIE = 'session'
@@ -14,7 +26,7 @@ function sessionKey(): Uint8Array {
   if (!secret || secret.length < 32) {
     throw new Error('SESSION_SECRET phải có ít nhất 32 ký tự')
   }
-  return new TextEncoder().encode(secret)
+  return createHash('sha256').update(secret).digest()
 }
 
 export function getCookie(request: Request, name: string): string | undefined {
@@ -31,13 +43,12 @@ export function serializeCookie(name: string, value: string, maxAge: number): st
   return `${name}=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure}`
 }
 
-export async function createSessionCookie(user: SessionUser): Promise<string> {
-  const token = await new SignJWT({ name: user.name, avatar: user.avatar })
-    .setProtectedHeader({ alg: 'HS256' })
-    .setSubject(user.id)
+export async function createSessionCookie(session: Session): Promise<string> {
+  const token = await new EncryptJWT({ ...session })
+    .setProtectedHeader({ alg: 'dir', enc: 'A256GCM' })
     .setIssuedAt()
     .setExpirationTime(`${SESSION_MAX_AGE}s`)
-    .sign(sessionKey())
+    .encrypt(sessionKey())
   return serializeCookie(SESSION_COOKIE, token, SESSION_MAX_AGE)
 }
 
@@ -45,16 +56,18 @@ export function clearSessionCookie(): string {
   return serializeCookie(SESSION_COOKIE, '', 0)
 }
 
-export async function readSession(request: Request): Promise<SessionUser | null> {
+export async function readSession(request: Request): Promise<Session | null> {
   const token = getCookie(request, SESSION_COOKIE)
   if (!token) return null
   try {
-    const { payload } = await jwtVerify(token, sessionKey())
-    if (!payload.sub) return null
+    const { payload } = await jwtDecrypt(token, sessionKey())
+    const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined)
     return {
-      id: payload.sub,
-      name: String(payload.name ?? ''),
-      avatar: typeof payload.avatar === 'string' ? payload.avatar : undefined,
+      id: str(payload.id),
+      name: str(payload.name),
+      avatar: str(payload.avatar),
+      accessToken: str(payload.accessToken),
+      accessTokenExp: typeof payload.accessTokenExp === 'number' ? payload.accessTokenExp : undefined,
     }
   } catch {
     return null

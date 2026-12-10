@@ -7,6 +7,7 @@ import {
 
 interface ZaloTokenResponse {
   access_token?: string
+  expires_in?: string | number
   error?: number
   error_name?: string
   error_description?: string
@@ -61,22 +62,29 @@ export async function GET(request: Request): Promise<Response> {
     return fail(`token_${token.error ?? tokenRes.status}`, `${token.error_name ?? ''} ${token.error_description ?? ''}`)
   }
 
-  // 2. Lấy thông tin người dùng
-  const meRes = await fetch('https://graph.zalo.me/v2.0/me?fields=id,name,picture', {
-    headers: { access_token: token.access_token },
-  })
-  const me = (await meRes.json()) as ZaloMeResponse
-  if (!me.id || (me.error && me.error !== 0)) {
-    return fail(`profile_${me.error ?? meRes.status}`, me.message ?? '')
+  // 2. Thử lấy thông tin người dùng từ server. Zalo có thể chặn (-501) vì IP của
+  //    Vercel không ở Việt Nam; khi đó trình duyệt sẽ tự lấy sau.
+  let me: ZaloMeResponse = {}
+  try {
+    const meRes = await fetch('https://graph.zalo.me/v2.0/me?fields=id,name,picture', {
+      headers: { access_token: token.access_token },
+    })
+    me = (await meRes.json()) as ZaloMeResponse
+    if (me.error) console.warn('[zalo-login] server profile unavailable', me.error, me.message)
+  } catch (err) {
+    console.warn('[zalo-login] server profile fetch failed', String(err))
   }
+  const hasProfile = !me.error && !!me.id
 
   // 3. Tạo session và quay về trang chủ
   let sessionCookie: string
   try {
     sessionCookie = await createSessionCookie({
-      id: me.id,
-      name: me.name ?? 'Zalo user',
-      avatar: me.picture?.data?.url,
+      id: hasProfile ? me.id : undefined,
+      name: hasProfile ? me.name : undefined,
+      avatar: hasProfile ? me.picture?.data?.url : undefined,
+      accessToken: token.access_token,
+      accessTokenExp: Math.floor(Date.now() / 1000) + Number(token.expires_in ?? 3600),
     })
   } catch (err) {
     return fail('session_secret', String(err))
